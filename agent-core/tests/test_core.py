@@ -6,9 +6,9 @@ import sys
 import tempfile
 import threading
 import unittest
-from core import Agent, Gateway, Registry, prepare
-from mcp_client import Server
-from workspace import Workspace, local_shell
+from agent.core import Agent, Gateway, Registry, prepare
+from sandbox.mcp_client import Server
+from sandbox.workspace import Workspace, local_shell
 
 
 class CoreTest(unittest.TestCase):
@@ -16,7 +16,7 @@ class CoreTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "demo"
-        shutil.copytree(Path(__file__).parent / "demo", self.root)
+        shutil.copytree(Path(__file__).resolve().parents[1] / "demo", self.root)
         self.ws = Workspace(self.root)
         self.reg = Registry(self.ws)
 
@@ -61,7 +61,7 @@ class CoreTest(unittest.TestCase):
             prepare(hist, "ROOT", [], 100, 256)
 
     def test_gateway_mcp_roundtrip(self):
-        server = Server([sys.executable, str(Path(__file__).with_name("example_server.py").resolve())],
+        server = Server([sys.executable, str((Path(__file__).resolve().parents[1] / "sandbox/example_server.py").resolve())],
                         self.root)
         self.addCleanup(server.close)
         self.reg.attach("demo", server)

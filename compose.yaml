@@ -1,0 +1,58 @@
+name: ai-agent
+
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm:main-v1.83.10-stable
+    logging:
+      driver: none
+    command: ["--config", "/etc/litellm.yaml", "--port", "4000"]
+    volumes:
+      - ./litellm.yaml:/etc/litellm.yaml:ro
+    environment:
+      PROVIDER_MODEL: ${PROVIDER_MODEL:-openai/gpt-4o-mini}
+      OPENAI_API_KEY: ${PROVIDER_API_KEY:-}
+      LITELLM_MASTER_KEY: ${PROXY_INTERNAL_KEY:-sk-replace-internal}
+
+  gateway:
+    build:
+      context: ./agent-core
+      dockerfile: Dockerfile.gateway
+    ports: ["127.0.0.1:4100:4100"]
+    environment:
+      UPSTREAM_URL: http://litellm:4000/v1
+      UPSTREAM_KEY: ${PROXY_INTERNAL_KEY:-sk-replace-internal}
+      GATEWAY_KEY: ${GATEWAY_KEY:-sk-replace-client}
+      INPUT_USD_PER_MILLION: ${INPUT_USD_PER_MILLION:-}
+      OUTPUT_USD_PER_MILLION: ${OUTPUT_USD_PER_MILLION:-}
+      BUDGET_USD: ${BUDGET_USD:-}
+      BUDGET_TOKENS: ${BUDGET_TOKENS:-1000000}
+      MODEL_INPUT_CEILING: ${MODEL_INPUT_CEILING:-128000}
+    volumes: [ledger:/state]
+    depends_on: [litellm]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
+
+  sandbox:
+    profiles: [tools]
+    logging:
+      driver: none
+    build:
+      context: ./agent-core
+      dockerfile: Dockerfile.sandbox
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=32m,nosuid,nodev"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1
+    volumes: [workspace:/work]
+volumes:
+  ledger:
+  workspace:

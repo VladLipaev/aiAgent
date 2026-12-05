@@ -7,8 +7,9 @@ import time
 
 
 class Server:
-    def __init__(self, argv, cwd):
+    def __init__(self, argv, cwd, quiet=False):
         self.proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL if quiet else None,
                                      encoding="utf-8", errors="strict", bufsize=1)
         self.inbox = queue.Queue()
         self.sequence = 0
@@ -29,8 +30,12 @@ class Server:
 
     def _read(self):
         try:
-            for line in self.proc.stdout:
+            while line := self.proc.stdout.readline(1024 * 1024 + 1):
+                if len(line) > 1024 * 1024 or self.inbox.qsize() > 128:
+                    return
                 self.inbox.put(json.loads(line))
+        except (ValueError, OSError):
+            pass
         finally:
             self.inbox.put(None)
 
@@ -41,7 +46,7 @@ class Server:
     def request(self, method, params):
         self.sequence += 1
         self.send({"id": self.sequence, "method": method, "params": params})
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
         while True:
             try:
                 msg = self.inbox.get(timeout=max(0, deadline - time.monotonic()))
@@ -75,7 +80,10 @@ class Server:
             params = {"cursor": cursor}
 
     def close(self):
-        self.proc.stdin.close()
+        try:
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             self.proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
