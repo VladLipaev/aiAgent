@@ -1,0 +1,17 @@
+*
+!Dockerfile.*
+!agent/
+!agent/__init__.py
+!agent/core.py
+!sandbox/
+!sandbox/__init__.py
+!sandbox/bridge.py
+!sandbox/workspace.py
+!sandbox/mcp_client.py
+!sandbox/mcp.example.json
+!sandbox/example_server.py
+!gateway/
+!gateway/meter.py
+!demo/
+!demo/**
+**/.env

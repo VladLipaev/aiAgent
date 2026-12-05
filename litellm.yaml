@@ -1,0 +1,14 @@
+model_list:
+  - model_name: course-model
+    litellm_params:
+      model: ollama_chat/qwen2.5:3b
+      api_base: http://host.docker.internal:11434
+    model_info:
+      supports_function_calling: true
+litellm_settings:
+  num_retries: 0
+  turn_off_message_logging: true
+router_settings:
+  num_retries: 0
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
