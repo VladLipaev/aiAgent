@@ -12,6 +12,11 @@ from harness.store import claim, connect, history, worker_lock, write
 from tools.web_search import create_web_search
 from tools.reminders import register_reminder_tools
 
+from pathlib import Path
+
+from calendar_integration.google import get_service
+from tools.calendar import register_calendar_tools
+
 def recover(db):
     with write(db):
         for task in db.execute("SELECT * FROM tasks WHERE state='running'").fetchall():
@@ -102,6 +107,17 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                             task["channel"],
                             task["destination"],
                         )
+                    calendar_dir = Path(__file__).resolve().parents[1] / ".state"
+
+                    calendar_service = get_service(
+                        calendar_dir / "google-oauth-client.json",
+                        calendar_dir / "google-token.json",
+                    )
+
+                    register_calendar_tools(
+                        ws.registry,
+                        calendar_service,
+                    )
                     if query == "/tools":
                         answer = "\n".join(ws.registry.handlers)
                     elif query == "/skills":
