@@ -33,7 +33,19 @@ class CliParser(argparse.ArgumentParser):
 
 def main():
     parser = CliParser(description="Консоль владельца и процессы харнесса")
-    parser.add_argument("mode", choices=["chat","worker","telegram","sandbox-check","memory-check"], nargs="?", default="chat")
+    parser.add_argument(
+        "mode",
+        choices=[
+            "chat",
+            "worker",
+            "telegram",
+            "reminder-worker",
+            "sandbox-check",
+            "memory-check",
+        ],
+        nargs="?",
+        default="chat",
+    )
     parser.add_argument("--session", default="main")
     parser.add_argument("--ask", help="Один запрос с ожиданием ответа")
     parser.add_argument("--result", help="Прочитать сохранённый результат CLI по id")
@@ -49,6 +61,9 @@ def main():
         return run(cfg)
     if args.mode=="telegram":
         from interfaces.telegram_bot import run
+        return run(cfg)
+    if args.mode == "reminder-worker":
+        from harness.reminders_worker import run
         return run(cfg)
     if args.mode=="memory-check":
         from harness.memory import Encoder, search

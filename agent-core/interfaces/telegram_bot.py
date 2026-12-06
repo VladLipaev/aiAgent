@@ -4,6 +4,7 @@ import threading
 import time
 from urllib.request import Request, urlopen
 
+from interfaces.telegram_api import create_api
 from harness.store import connect, enqueue, setting, valid_session, worker_lock
 
 
@@ -49,14 +50,7 @@ def run(cfg):
     if not cfg.get("TELEGRAM_TOKEN") or not cfg.get("TELEGRAM_OWNER_ID","").isdigit():
         raise ValueError("Заполните TELEGRAM_TOKEN и TELEGRAM_OWNER_ID")
 
-    def api(method,body):
-        req = Request("https://api.telegram.org/bot"+cfg["TELEGRAM_TOKEN"]+"/"+method,
-                      json.dumps(body).encode(), {"Content-Type":"application/json"})
-        with urlopen(req,timeout=35) as response:
-            result = json.load(response)
-        if not result["ok"]:
-            raise ValueError("Telegram API rejected request")
-        return result["result"]
+    api = create_api(cfg)
 
     stop = threading.Event()
 
@@ -78,9 +72,17 @@ def run(cfg):
                 offset = int(setting(db,"telegram_offset","0"))
                 try:
                     for update in api("getUpdates",{"offset":offset,"timeout":20,"allowed_updates":["message"]}):
-                        accept(db,cfg,update)
-                        db.execute("INSERT OR REPLACE INTO settings VALUES('telegram_offset',?)",(str(update["update_id"]+1),))
-                except (OSError,ValueError):
+                        print("TELEGRAM UPDATE:", update, flush=True)
+
+                        result = accept(db,cfg,update)
+                        print("TELEGRAM ACCEPT:", result, flush=True)
+
+                        db.execute(
+                            "INSERT OR REPLACE INTO settings VALUES('telegram_offset',?)",
+                            (str(update["update_id"]+1),)
+                        )
+                except (OSError, ValueError) as exc:
+                    print("TELEGRAM ERROR:", repr(exc), flush=True)
                     time.sleep(3)
     finally:
         stop.set()

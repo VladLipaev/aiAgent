@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                               headers={"Content-Type":"application/json","Authorization":"Bearer "+env["UPSTREAM_KEY"]})
             status = 502
 
-            with urlopen(request, timeout=80) as response:
+            with urlopen(request, timeout=600) as response:
                 data = response.read()
             settled = ledger.settle(key, json.loads(data).get("usage"))
             status = 200 if settled else 502
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
 
         for field, header in (("task_id","X-Task-Id"),("session_id","X-Session-Id")):
             value = self.headers.get(header,"")
-            if re.fullmatch(r"[A-Za-z0-9_-]{1,48}",value):
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,4}",value):
                 correlation[field] = value
 
         print(json.dumps({**correlation,"operation":"gateway.chat","status":status,"request_id":key,

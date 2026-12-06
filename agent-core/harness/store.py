@@ -23,6 +23,16 @@ def connect(path):
     CREATE TABLE IF NOT EXISTS facts(owner TEXT, key TEXT, value TEXT, vector TEXT, PRIMARY KEY(owner,key));
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE IF NOT EXISTS spans(seq INTEGER PRIMARY KEY, body TEXT, exported INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reminders(
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    message TEXT NOT NULL,
+    remind_at INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending',
+    created INTEGER NOT NULL
+);
     """)
     return db
 

@@ -8,6 +8,8 @@ services:
     command: ["--config", "/etc/litellm.yaml", "--port", "4000"]
     volumes:
       - ./litellm.yaml:/etc/litellm.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:172.27.0.1"
     environment:
       PROVIDER_MODEL: ${PROVIDER_MODEL:-openai/gpt-4o-mini}
       OPENAI_API_KEY: ${PROVIDER_API_KEY:-}

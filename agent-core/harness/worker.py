@@ -2,13 +2,15 @@ from contextlib import closing
 import json
 import threading
 import time
+import traceback
 
 from agent.core import Agent, Gateway
 from harness.memory import Encoder, fact_input, lookup, search
 from observability.observe import Trace, export, record
 from sandbox.sandbox_client import Sandbox, SandboxUnavailable
 from harness.store import claim, connect, history, worker_lock, write
-
+from tools.web_search import create_web_search
+from tools.reminders import register_reminder_tools
 
 def recover(db):
     with write(db):
@@ -47,6 +49,59 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                 messages.extend([{"role":"user","content":query},{"role":"assistant","content":answer}])
             else:
                 with closing(sandbox()) as ws:
+                    print("WORKER: registering web_search", flush=True)
+                    ws.registry.add(
+                        name="web_search",
+                        description=(
+                            "Ищет информацию в интернете и возвращает заголовки, ссылки "
+                            "и краткие фрагменты найденных страниц.\n\n"
+
+                            "ОБЯЗАТЕЛЬНО вызывай этот инструмент, если запрос пользователя "
+                            "зависит от актуальной или внешней информации:\n"
+                            "- текущая погода и прогнозы;\n"
+                            "- новости и текущие события;\n"
+                            "- курсы валют и текущие цены;\n"
+                            "- расписания и актуальные версии программ;\n"
+                            "- последние изменения законодательства;\n"
+                            "- поиск внешних ресурсов;\n"
+                            "- проверка утверждений и сравнение актуальных сведений.\n\n"
+
+                            "НЕ вызывай инструмент для задач, которые можно решить без "
+                            "актуальных внешних данных:\n"
+                            "- объяснение алгоритмов и концепций;\n"
+                            "- решение математических задач;\n"
+                            "- помощь с кодом на основе предоставленного контекста;\n"
+                            "- редактирование предоставленного текста.\n\n"
+
+                            "Если пользователь явно просит найти информацию в интернете, "
+                            "всегда используй инструмент. Не утверждай, что выполнил поиск, "
+                            "если инструмент фактически не вызывался. Основывай ответ "
+                            "на результатах поиска, не выдумывай источники и факты."
+                        ),
+                        schema={
+                            "type": "object",
+                            "properties": {
+                                "query": {
+                                    "type": "string",
+                                    "description": "Поисковый запрос",
+                                },
+                                "max_results": {
+                                    "type": "integer",
+                                    "description": "Количество результатов от 1 до 10",
+                                    "default": 5,
+                                },
+                            },
+                            "required": ["query"],
+                        },
+                        handler=create_web_search(cfg.get("TAVILY_API_KEY", "")),
+                    )
+                    register_reminder_tools(
+                            ws.registry,
+                            db,
+                            owner,
+                            task["channel"],
+                            task["destination"],
+                        )
                     if query == "/tools":
                         answer = "\n".join(ws.registry.handlers)
                     elif query == "/skills":
@@ -79,6 +134,8 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                         if hits:
                             answer += "\n\nИз памяти: "+"; ".join(f"{k} ({s:.2f})" for s,k,_ in hits)
     except Exception as exc:
+        print(f"WORKER ERROR [{task['trace']}]:", flush=True)
+        traceback.print_exc()
         status = "failed"
         # Передаём код HTTP и тип ошибки. Текст исключения может содержать личные данные.
         cause = exc.__cause__
