@@ -1,24 +1,39 @@
 from contextlib import closing
 import json
+from pathlib import Path
 import threading
 import time
-import traceback
 
-from agent.core import Agent, Gateway
+from agent.core import Agent, EmptyModelResponse, Gateway
 from harness.memory import Encoder, fact_input, lookup, search
-from observability.observe import Trace, export, record
+from observability.observe import Trace, export, langfuse_export_settings, record
 from sandbox.sandbox_client import Sandbox, SandboxUnavailable
 from harness.store import claim, connect, history, worker_lock, write
 from tools.web_search import create_web_search
 from tools.reminders import register_reminder_tools
 
-from pathlib import Path
-
-from calendar_integration.google import get_service
 from tools.calendar import (
     register_calendar_tools,
     register_external_calendar_tools,
 )
+
+def register_configured_calendars(registry, cfg):
+    calendar_dir = Path(__file__).resolve().parents[1] / ".state"
+    credentials = calendar_dir / "google-oauth-client.json"
+    if credentials.is_file():
+        try:
+            from calendar_integration.google import get_service
+        except ModuleNotFoundError:
+            print("Google Calendar: установите зависимости из agent-core/requirements-calendar.txt.",
+                  flush=True)
+        else:
+            service = get_service(credentials, calendar_dir / "google-token.json")
+            register_calendar_tools(registry, service)
+
+    external_calendar_url = cfg.get("EXTERNAL_CALENDAR_URL")
+    if external_calendar_url:
+        register_external_calendar_tools(registry, external_calendar_url)
+
 
 def recover(db):
     with write(db):
@@ -57,7 +72,6 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                 messages.extend([{"role":"user","content":query},{"role":"assistant","content":answer}])
             else:
                 with closing(sandbox()) as ws:
-                    print("WORKER: registering web_search", flush=True)
                     ws.registry.add(
                         name="web_search",
                         description=(
@@ -110,24 +124,7 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                             task["channel"],
                             task["destination"],
                         )
-                    calendar_dir = Path(__file__).resolve().parents[1] / ".state"
-
-                    calendar_service = get_service(
-                        calendar_dir / "google-oauth-client.json",
-                        calendar_dir / "google-token.json",
-                    )
-
-                    register_calendar_tools(
-                        ws.registry,
-                        calendar_service,
-                    )
-                    external_calendar_url = cfg.get("EXTERNAL_CALENDAR_URL")
-
-                    if external_calendar_url:
-                        register_external_calendar_tools(
-                            ws.registry,
-                            external_calendar_url,
-                        )
+                    register_configured_calendars(ws.registry, cfg)
                     if query == "/tools":
                         answer = "\n".join(ws.registry.handlers)
                     elif query == "/skills":
@@ -137,7 +134,8 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                             hits = search(db,owner,query,encoder)
                         facts = json.dumps([{"key":k,"value":v} for _,k,v in hits],ensure_ascii=False)
                         gateway = gateway_factory(cfg["LLM_GATEWAY_URL"], cfg["LLM_MODEL"],
-                                                  cfg.get("LLM_GATEWAY_KEY",""), on_usage=trace.usage)
+                                                  cfg.get("LLM_GATEWAY_KEY",""),
+                                                  on_usage=lambda usage: trace.usage(usage, cfg["LLM_MODEL"]))
                         gateway.trace_headers = lambda: {
                             "traceparent": f"00-{task['trace']}-{trace.parents[-1]}-01",
                             "X-Task-Id":task["id"], "X-Session-Id":task["session"]}
@@ -160,8 +158,6 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                         if hits:
                             answer += "\n\nИз памяти: "+"; ".join(f"{k} ({s:.2f})" for s,k,_ in hits)
     except Exception as exc:
-        print(f"WORKER ERROR [{task['trace']}]:", flush=True)
-        traceback.print_exc()
         status = "failed"
         # Передаём код HTTP и тип ошибки. Текст исключения может содержать личные данные.
         cause = exc.__cause__
@@ -169,6 +165,8 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
         answer = ("Шлюз: HTTP "+str(code) if isinstance(code,int) else "Ошибка: "+type(exc).__name__)
         if isinstance(exc, SandboxUnavailable):
             answer = "Песочница недоступна. Проверьте docker info и docker compose build sandbox."
+        if isinstance(exc, EmptyModelResponse):
+            answer = "Модель дважды вернула пустой ответ. Повторите запрос."
         if code == 429:
             answer += " (лимит шлюза)"
     with write(db):
@@ -183,28 +181,39 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
     return True
 
 
-def export_loop(path, endpoint, stop):
+def export_loop(path, settings, stop):
     with closing(connect(path)) as db:
+        failed = False
         while not stop.wait(1):
             try:
-                export(db,endpoint)
-            except (OSError,ValueError):
+                export(db, *settings)
+                failed = False
+            except (OSError, ValueError) as exc:
+                if not failed:
+                    print(json.dumps({"operation": "export.langfuse", "status": "error",
+                                      "error": type(exc).__name__, "http_status": getattr(exc, "code", None)}),
+                          flush=True)
+                    failed = True
                 stop.wait(4)
 
 
 def run(cfg):
     path = cfg["STATE_DB"]
+    settings = langfuse_export_settings(cfg)
     with closing(connect(path)) as db, worker_lock(path):
         recover(db)
         encoder = Encoder(cfg["MEMORY_MODEL_PATH"])
         stop = threading.Event()
-        thread = threading.Thread(target=export_loop,args=(path,cfg["OTLP_ENDPOINT"],stop),daemon=True)
-        thread.start()
+        thread = None
+        if settings:
+            thread = threading.Thread(target=export_loop, args=(path, settings, stop), daemon=True)
+            thread.start()
         try:
             while True:
                 if not process(db,cfg,encoder):
                     time.sleep(.2)
         finally:
-            stop.set()
-            thread.join(3)
+            if thread:
+                stop.set()
+                thread.join(3)
 

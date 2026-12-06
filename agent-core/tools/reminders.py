@@ -1,6 +1,6 @@
 """Инструменты агента для управления напоминаниями."""
 from datetime import datetime
-import time
+import time as current_time
 
 from harness import reminders as storage
 
@@ -16,16 +16,25 @@ def register_reminder_tools(registry, db, owner, channel, destination):
         "Передавай remind_at в формате ISO 8601. "
         "Если дата или время неоднозначны, сначала уточни их."
 )   ,
-    def create_reminder(message, delay_minutes=None, remind_at=None):
+    def create_reminder(message, delay_minutes=None, remind_at=None, *,
+                        minutes=None, repetition=None, time=None):
         try:
+            if repetition not in (None, "single"):
+                return "Доступны только одноразовые напоминания."
+            if delay_minutes is not None and minutes is not None and delay_minutes != minutes:
+                return "Указаны разные интервалы. Передайте только delay_minutes."
+            if delay_minutes is None:
+                delay_minutes = minutes
+            if time is not None and (time != "now" or delay_minutes is None):
+                return "Для конкретного времени укажите remind_at в формате ISO 8601."
             if delay_minutes is not None and remind_at:
                 return "Укажите либо delay_minutes, либо remind_at."
 
             if delay_minutes is not None:
-                if delay_minutes <= 0:
-                    return "Количество минут должно быть положительным."
+                if type(delay_minutes) is not int or delay_minutes <= 0:
+                    return "Количество минут должно быть положительным целым числом."
 
-                timestamp = int(time.time()) + delay_minutes * 60
+                timestamp = int(current_time.time()) + delay_minutes * 60
 
             elif remind_at:
                 remind_time = datetime.fromisoformat(

@@ -101,10 +101,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, code, data, mime="application/json"):
+    def send(self, code, data, mime="application/json", cost=None):
         self.send_response(code)
         self.send_header("Content-Type", mime+"; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if cost is not None:
+            self.send_header("X-Gateway-Cost-Nanousd", str(cost))
         self.end_headers()
         self.wfile.write(data)
 
@@ -131,6 +133,7 @@ class Handler(BaseHTTPRequestHandler):
         status = 400
         key = None
         data = b"{}"
+        cost = None
         try:
             length = int(self.headers["Content-Length"])
             if not 0 < length <= 4_000_000:
@@ -151,8 +154,10 @@ class Handler(BaseHTTPRequestHandler):
 
             with urlopen(request, timeout=600) as response:
                 data = response.read()
-            settled = ledger.settle(key, json.loads(data).get("usage"))
-            status = 200 if settled else 502
+            usage = json.loads(data).get("usage")
+            if ledger.settle(key, usage):
+                cost = ledger.cost(usage["prompt_tokens"], usage["completion_tokens"])
+                status = 200
         except BudgetExceeded:
             status = 429
         except HTTPError as exc:
@@ -172,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
 
         print(json.dumps({**correlation,"operation":"gateway.chat","status":status,"request_id":key,
                           "duration_ms":round(1000*(time.monotonic()-started))}), flush=True)
-        self.send(status, data if status == 200 else b'{"error":"request rejected or upstream unavailable"}')
+        self.send(status, data if status == 200 else b'{"error":"request rejected or upstream unavailable"}',
+                  cost=cost)
 
 
 def make_server(address, ledger, env):

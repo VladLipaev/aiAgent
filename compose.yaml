@@ -8,8 +8,6 @@ services:
     command: ["--config", "/etc/litellm.yaml", "--port", "4000"]
     volumes:
       - ./litellm.yaml:/etc/litellm.yaml:ro
-    extra_hosts:
-      - "host.docker.internal:172.27.0.1"
     environment:
       PROVIDER_MODEL: ${PROVIDER_MODEL:-openai/gpt-4o-mini}
       OPENAI_API_KEY: ${PROVIDER_API_KEY:-}
@@ -31,12 +29,6 @@ services:
       MODEL_INPUT_CEILING: ${MODEL_INPUT_CEILING:-128000}
     volumes: [ledger:/state]
     depends_on: [litellm]
-
-  jaeger:
-    image: jaegertracing/all-in-one:1.62.0
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
-    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
 
   sandbox:
     profiles: [tools]
