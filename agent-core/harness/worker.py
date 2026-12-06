@@ -15,7 +15,10 @@ from tools.reminders import register_reminder_tools
 from pathlib import Path
 
 from calendar_integration.google import get_service
-from tools.calendar import register_calendar_tools
+from tools.calendar import (
+    register_calendar_tools,
+    register_external_calendar_tools,
+)
 
 def recover(db):
     with write(db):
@@ -118,6 +121,13 @@ def process(db, cfg, encoder, sandbox=Sandbox, gateway_factory=Gateway):
                         ws.registry,
                         calendar_service,
                     )
+                    external_calendar_url = cfg.get("EXTERNAL_CALENDAR_URL")
+
+                    if external_calendar_url:
+                        register_external_calendar_tools(
+                            ws.registry,
+                            external_calendar_url,
+                        )
                     if query == "/tools":
                         answer = "\n".join(ws.registry.handlers)
                     elif query == "/skills":

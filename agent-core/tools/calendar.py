@@ -1,7 +1,5 @@
-
 """Инструменты агента для работы с Google Calendar."""
-from calendar_integration import google
-
+from calendar_integration import google, ics
 
 def register_calendar_tools(registry, service):
     """Зарегистрировать инструменты Google Calendar."""
@@ -215,4 +213,65 @@ def register_calendar_tools(registry, service):
             "additionalProperties": False,
         },
         handler=delete_calendar_event,
+    )
+
+def register_external_calendar_tools(registry, calendar_url):
+    """Зарегистрировать инструменты внешнего календаря."""
+
+    def list_external_calendar_events(time_min, time_max):
+        if not calendar_url:
+            raise ValueError("URL внешнего календаря не настроен.")
+
+        events = ics.load_events(
+            calendar_url,
+            time_min,
+            time_max,
+        )
+
+        if not events:
+            return "Во внешнем календаре событий за указанный период нет."
+
+        result = ["События внешнего календаря:"]
+
+        for event in events:
+            result.append(
+                f"ID: {event.id}\n"
+                f"Название: {event.summary}\n"
+                f"Начало: {event.start}\n"
+                f"Конец: {event.end}\n"
+                f"Описание: {event.description}\n"
+                f"Место: {event.location}\n"
+                f"Источник: {event.source}"
+            )
+
+        return "\n\n".join(result)
+
+    registry.add(
+        name="external_calendar_list_events",
+        description=(
+            "Получить события внешнего календаря, например государственные "
+            "праздники и выходные. Используй, когда пользователь спрашивает "
+            "о праздниках или событиях во внешнем календаре. "
+            "Это отдельный календарь, не личное расписание пользователя. "
+            "Календарь доступен только для чтения: нельзя создавать, "
+            "изменять или удалять его события. "
+            "Передавай time_min и time_max в формате RFC3339 "
+            "с часовым поясом, например 2026-12-07T00:00:00+04:00."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "time_min": {
+                    "type": "string",
+                    "description": "Начало периода в формате RFC3339",
+                },
+                "time_max": {
+                    "type": "string",
+                    "description": "Конец периода в формате RFC3339",
+                },
+            },
+            "required": ["time_min", "time_max"],
+            "additionalProperties": False,
+        },
+        handler=list_external_calendar_events,
     )

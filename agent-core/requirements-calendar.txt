@@ -1,3 +1,5 @@
 google-api-python-client>=2.150,<3
 google-auth-oauthlib>=1.2,<2
 google-auth-httplib2>=0.2,<1
+icalendar>=6.1,<7
+recurring-ical-events>=3.0,<4
