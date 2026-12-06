@@ -12,6 +12,10 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+class EmptyModelResponse(RuntimeError):
+    """Модель завершила ход без текста и вызовов инструментов."""
+
+
 class Gateway:
     def __init__(self, base_url, model, key="", on_usage=lambda usage: None):
         self.on_usage = on_usage
@@ -30,12 +34,14 @@ class Gateway:
         try:
             with urlopen(request, timeout=600) as response:
                 payload = json.load(response)
-                self.on_usage(payload.get("usage"))
+                usage = payload.get("usage")
+                cost = response.headers.get("X-Gateway-Cost-Nanousd")
+                if isinstance(usage, dict) and cost and re.fullmatch(r"[0-9]{1,19}", cost):
+                    usage = {**usage, "gateway_cost_nanousd": int(cost)}
+                self.on_usage(usage)
                 choice = payload["choices"][0]
         except HTTPError as exc:
-            details = exc.read().decode("utf-8", errors="replace")
-            print("GATEWAY ERROR STATUS:", exc.code, flush=True)
-            print("GATEWAY ERROR BODY:", details[:2000], flush=True)
+            exc.close()
             raise ValueError(f"Шлюз вернул ошибку HTTP {exc.code}") from exc
         except URLError as exc:
             raise ValueError(f"Не удалось подключиться к шлюзу по адресу {self.url}") from exc
@@ -213,7 +219,7 @@ class Agent:
         if "external_calendar_list_events" in self.registry.handlers:
             system += (
                 "\nРабота с внешним календарём:\n"
-                
+
                 "Внешний календарь содержит опубликованные события, например "
                 "государственные праздники. Он не является личным календарём "
                 "пользователя.\n"
@@ -234,15 +240,25 @@ class Agent:
             )
 
 
+        retried_empty = False
         for _ in range(24):
             messages = prepare(history, system, self.registry.specs, self.window, self.reserve)
             self.emit({"event": "request", "compacted": messages[1:] != history})
 
-            with self.span("model.complete"):
+            with self.span("model.complete") as operation:
                 response = self.gateway.complete(messages, self.registry.specs, self.reserve)
-            print("MODEL RESPONSE:", encode(response), flush=True)
-            calls = response.get("tool_calls") or []
-            message = {"role": "assistant", "content": response.get("content")}
+                calls = response.get("tool_calls") or []
+                content = response.get("content")
+                empty = not calls and not (isinstance(content, str) and content.strip())
+                if empty and operation is not None:
+                    operation["status"] = "error"
+            if empty:
+                if retried_empty:
+                    raise EmptyModelResponse("Модель дважды вернула пустой ответ")
+                retried_empty = True
+                system += "\nЗаверши текущий запрос текстовым ответом или вызови нужный инструмент."
+                continue
+            message = {"role": "assistant", "content": content}
 
             if calls:
                 ids = [call["id"] for call in calls]
@@ -257,7 +273,6 @@ class Agent:
                 self.emit({"event": "tool", "name": call["function"]["name"]})
                 with self.span("tool." + call["function"]["name"]) as operation:
                     result = self.registry.invoke(call)
-                    print("WEB SEARCH RESULT:", result[:5000], flush=True)
                     if operation is not None and getattr(self.registry, "last_failed", False):
                         operation["status"] = "error"
                 history.append({"role": "tool", "tool_call_id": call["id"], "content": result})

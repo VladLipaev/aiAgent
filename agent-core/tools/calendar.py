@@ -1,8 +1,8 @@
-"""Инструменты агента для работы с Google Calendar."""
-from calendar_integration import google, ics
+"""Инструменты агента для работы с календарями."""
 
 def register_calendar_tools(registry, service):
     """Зарегистрировать инструменты Google Calendar."""
+    from calendar_integration import google
 
     def list_calendar_events(time_min, time_max, query=None, max_results=50):
         events = google.list_events(
@@ -221,6 +221,11 @@ def register_external_calendar_tools(registry, calendar_url):
     def list_external_calendar_events(time_min, time_max):
         if not calendar_url:
             raise ValueError("URL внешнего календаря не настроен.")
+
+        try:
+            from calendar_integration import ics
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("Установите зависимости из agent-core/requirements-calendar.txt.") from exc
 
         events = ics.load_events(
             calendar_url,

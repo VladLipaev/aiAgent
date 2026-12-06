@@ -1,5 +1,6 @@
 """Тесты харнесса без сети. HTTP-вызовы, ответы модели и эмбеддинги задаются в тестах."""
 from contextlib import closing, redirect_stdout
+from http.client import parse_headers
 import io
 import json
 import os
@@ -18,7 +19,7 @@ from agent.core import Registry, Gateway
 from sandbox.mcp_client import Server
 from harness.memory import lookup
 from gateway.meter import Ledger, Handler
-from observability.observe import export
+from observability.observe import export, langfuse_export_settings
 from harness.store import claim, connect, enqueue, history, worker_lock
 from interfaces.telegram_bot import accept, deliver
 from harness.worker import process, recover
@@ -59,17 +60,24 @@ class HarnessTest(unittest.TestCase):
         out.__enter__()
         self.addCleanup(out.__exit__,None,None,None)
 
-    def http(self, path, data=b"", key="sk-test"):
+    def response(self, path, data=b"", key="sk-test"):
         sock = Socket(path,data,key)
         Handler(sock,("offline",0),self.server)
         header,body = sock.output.getvalue().split(b"\r\n\r\n",1)
-        return int(header.split()[1]),body
+        status, _, headers = header.partition(b"\r\n")
+        return int(status.split()[1]), parse_headers(io.BytesIO(headers)), body
+
+    def http(self, path, data=b"", key="sk-test"):
+        code, _, body = self.response(path, data, key)
+        return code, body
 
     def request(self, req, timeout):
-        code,data = self.http("/v1/chat/completions",req.data)
+        code, headers, data = self.response("/v1/chat/completions",req.data)
         if code!=200:
             raise HTTPError(req.full_url,code,"",{},None)
-        return io.BytesIO(data)
+        response = io.BytesIO(data)
+        response.headers = headers
+        return response
 
     def telegram(self, text, n=1, sender=42):
         return accept(self.db,self.cfg,{"message":{"message_id":n,"text":text,"from":{"id":sender},
@@ -134,9 +142,28 @@ class HarnessTest(unittest.TestCase):
         self.assertNotIn("Что было",self.log.getvalue())
         self.assertNotIn("sk-test",self.log.getvalue())
 
+        settings = langfuse_export_settings({
+            "LANGFUSE_BASE_URL": "https://langfuse.example/",
+            "LANGFUSE_PUBLIC_KEY": "public",
+            "LANGFUSE_SECRET_KEY": "secret",
+        })
         with patch("observability.observe.urlopen",return_value=io.BytesIO(b"{}")) as collector:
-            export(self.db,"http://collector/v1/traces")
-            self.assertIn("resourceSpans",json.loads(collector.call_args.args[0].data))
+            export(self.db, *settings)
+            request = collector.call_args.args[0]
+            self.assertEqual(request.full_url, "https://langfuse.example/api/public/otel/v1/traces")
+            self.assertEqual(request.get_header("Authorization"), "Basic cHVibGljOnNlY3JldA==")
+            self.assertEqual(request.get_header("X-langfuse-ingestion-version"), "4")
+            self.assertNotIn(b"private proof", request.data)
+            exported_spans = json.loads(request.data)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            generations = [span for span in exported_spans if span["name"] == "model.complete"]
+            self.assertEqual(len(generations), 3)
+            for span in generations:
+                attrs = {item["key"]: item["value"]["stringValue"] for item in span["attributes"]}
+                self.assertEqual(attrs["langfuse.observation.type"], "generation")
+                self.assertEqual(attrs["langfuse.observation.model.name"], "course-model")
+                self.assertEqual(json.loads(attrs["langfuse.observation.usage_details"]),
+                                 {"input": 12, "output": 3})
+                self.assertEqual(json.loads(attrs["langfuse.observation.cost_details"]), {"total": 0.000018})
         self.assertEqual(self.db.execute("SELECT count(*) FROM spans WHERE exported=0").fetchone()[0],0)
 
     def test_fact_exact_and_semantic_in_new_session(self):

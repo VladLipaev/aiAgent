@@ -53,7 +53,6 @@ def main():
     base = Path(__file__).resolve().parent
     cfg = {"STATE_DB":str(base/".state"/"queue.sqlite"),"OWNER_ID":"owner",
            "MEMORY_MODEL_PATH":"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-           "OTLP_ENDPOINT":"http://127.0.0.1:4318/v1/traces",
            "LLM_GATEWAY_URL":"http://127.0.0.1:4100/v1","LLM_MODEL":"course-model",
            **load_settings(base/".env")}
     if args.mode=="worker":
